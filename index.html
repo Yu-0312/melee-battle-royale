@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>近戰大逃殺</title>
+<style>
+  html,body{height:100%;margin:0}
+  body{
+    display:flex;align-items:center;justify-content:center;
+    background:radial-gradient(1200px 700px at 50% 30%, #14224a 0%, #0a0f22 60%, #06080f 100%);
+    overflow:hidden;
+  }
+  /* 深色背景置中 canvas，CSS 等比縮放 */
+  canvas{
+    display:block;
+    width:min(96vw, calc(94vh * 16 / 9));
+    aspect-ratio:16/9;height:auto;
+    border-radius:14px;
+    box-shadow:0 24px 70px rgba(0,0,0,.65), 0 0 0 1px rgba(255,255,255,.08);
+    cursor:pointer;
+    touch-action:manipulation;
+  }
+</style>
+</head>
+<body>
+<canvas id="cv" width="960" height="540"></canvas>
+<!-- 依序載入：共用模組 → 搶武器階段 → 戰鬥階段（傳統 script，識別字皆在全域） -->
+<script src="js/common.js"></script>
+<script src="js/grab.js"></script>
+<script src="js/battle.js"></script>
+</body>
+</html>
