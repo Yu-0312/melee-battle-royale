@@ -23,10 +23,10 @@ const B_VAR = ['經典款', '豪華款', '限量款', '特仕款'];
 const B_SHOP = ['木木生活', '露營趣好物', '小屋選物', '快貨商城', '貓奴嚴選', '山野雜貨', '居家職人', '優選生活館'];
 const B_COLS = [214, 462, 710], B_ROWS = [300, 110];   // 商品卡版位（底排先）
 const B_CW = 224, B_CH = 176;
-// 篩選面板：分段實體，形成可攀爬的階梯（段頂間距 92 < 跳高 114）
+// 篩選面板：分段實體，形成可攀爬的階梯（段頂間距 92，相鄰段錯位 32px＝落地帶）
 const B_PANEL = [
-  { x: 16, y: 120, w: 140, h: 92 }, { x: 16, y: 212, w: 150, h: 92 },
-  { x: 16, y: 304, w: 160, h: 92 }, { x: 16, y: 396, w: 180, h: 92 }];
+  { x: 16, y: 120, w: 76, h: 92 }, { x: 16, y: 212, w: 108, h: 92 },
+  { x: 16, y: 304, w: 140, h: 92 }, { x: 16, y: 396, w: 172, h: 92 }];
 
 // ---------- 頁面版面（mulberry32 生成並快取） ----------
 function bLayout(i) {
@@ -70,14 +70,15 @@ function pageSolids(i) {
 function mkF(name, color, ai, w, x) {
   return { name, color, ai, weapon: w, x, y: GY - B_PH, w: B_PW, h: B_PH, vx: 0, vy: 0, face: x < W / 2 ? 1 : -1,
     hp: 100, cd: 0, swing: 0, item: false, hidden: false, onGround: true, blocked: false,
-    lx: x, stuck: 0, wanderX: x, hideT: 0 };
+    lx: x, stuck: 0, wanderX: x, hideT: 0, coyote: 0, jbuf: 0, jumpHeld: false };
 }
 function startBattle() {
   floats = []; parts = [];                 // 清掉搶武器階段殘留的飄字／粒子
   bLayouts = {}; bProjs = []; bTrans = null; endInfo = null; pageIndex = 1;
   const youW = vsInfo ? vsInfo.youW : WEAPONS[3], foeW = vsInfo ? vsInfo.foeW : WEAPONS[0];
-  pYou = mkF(vsInfo ? vsInfo.youName : '你', '#3b82f6', false, youW, 200);
-  pFoe = mkF(vsInfo ? vsInfo.foeName : '阿凱', '#ef4444', true, foeW, W - 220);
+  pYou = mkF(vsInfo ? vsInfo.youName : '你', '#3b82f6', false, youW, 192);   // 面板與卡片間的地面走道
+  pFoe = mkF(vsInfo ? vsInfo.foeName : '阿凱', '#ef4444', true, foeW, 688);   // 兩卡之間的缺口
+  if (window.AIController && AIController.reset) AIController.reset();
   bTimer = 80;
   state = 'battle';
 }
@@ -136,7 +137,7 @@ function bUnstick(f, sol) {
 function physAll() {
   for (const f of [pYou, pFoe]) {
     if (f.hp <= 0) continue;
-    if (f.hidden) f.vx = 0;                       // 躲藏中不能移動
+    if (f.hidden && Math.abs(f.vx) > 1.2) f.vx = f.vx > 0 ? 1.2 : -1.2;   // 躲藏中限慢速移動（維持隱藏）
     f.blocked = false;
     f.vy = Math.min(f.vy + B_GRV, 15);
     f.x += f.vx; f.y += f.vy; f.onGround = false;
@@ -179,18 +180,15 @@ function startTrans(dir) {
 }
 function finishTrans() {
   const dir = bTrans.dir;
-  const xMin = 8, xMax = W - 8 - B_PW;
-  pYou.x = dir > 0 ? xMin : xMax; pYou.vy = 0;           // 玩家從進入側邊緣出現
-  pFoe.x = dir > 0 ? xMax : xMin; pFoe.vy = 0;           // 對手放到另一側
-  // 紅牆頁 spawn 修正：第 1 頁左牆右側 ≥ 20、第 10 頁右牆左側 ≤ W-16-B_PW-4，避免塞進牆
-  const wMin = pageIndex === 1 ? 20 : xMin, wMax = pageIndex === 10 ? W - 16 - B_PW - 4 : xMax;
-  pYou.x = Math.min(Math.max(pYou.x, wMin), wMax);
-  pFoe.x = Math.min(Math.max(pFoe.x, wMin), wMax);
+  // 安全 spawn：固定落在地面走道（面板右緣 188..214、卡片缺口 438..462／686..710），不嵌實體
+  pYou.x = dir > 0 ? 192 : 934; pYou.y = GY - B_PH; pYou.vy = 0;
+  pFoe.x = dir > 0 ? 934 : 192; pFoe.y = GY - B_PH; pFoe.vy = 0;
+  if (pageIndex === 10) { pYou.x = 688; pFoe.x = 444; }   // 右牆頁：兩人分開放進缺口
   const lay = bLayout(bTrans.from), layTo = bLayout(pageIndex);
   const moving = lay.books.filter(b => !b.taken);         // 掉落中的書跟著過頁
   lay.books = lay.books.filter(b => b.taken);
   for (const b of moving) {
-    b.x = dir > 0 ? 50 + Math.random() * 70 : W - 120 - Math.random() * 70;
+    b.x = 444 + Math.random() * 12;                      // 落在地面走道（438..462 缺口）
     b.y = GY - B_BH; b.vy = 0; layTo.books.push(b);
   }
   bTrans = null;
@@ -295,75 +293,133 @@ function interact(f) {
   }
 }
 
-// ---------- AI 對手 ----------
-function aiThink(f, o) {
-  if (f.hp <= 0) return;
-  f.vx = 0;
-  const lay = bLayout(pageIndex);
-  const cx = f.x + B_PW / 2, ox = o.x + B_PW / 2;
-  const dx = ox - cx, dy = o.y - f.y, dist = Math.abs(dx);
-  // 附近有書先撿
-  if (!f.item && !f.hidden) {
-    for (const b of lay.books) {
-      if (!b.taken && Math.abs(b.x + 8 - cx) < 40 && Math.abs((b.y + B_BH) - (f.y + B_PH)) < 50) { interact(f); break; }
-    }
-  }
-  if (f.hidden) {                                       // 躲藏中：時間到或玩家靠近就現身
-    f.hideT--;
-    if (f.hideT <= 0 || Math.abs(dx) < 56) f.hidden = false;
-    return;
-  }
-  // 低血量 → 去躲帳篷
-  if (f.hp <= 30) {
-    const tent = lay.cards.find(c => c.tent && !c.collapsed);
-    if (tent) {
-      const tx = tent.x + tent.w / 2;
-      f.face = tx > cx ? 1 : -1;
-      if (nearCardBase(f, tent)) { f.hidden = true; f.hideT = 300; return; }
-      if (Math.abs(tx - cx) > 10) f.vx = f.face * 2.9;
-      if (f.blocked && f.onGround) f.vy = B_JUMP;
+// ---------- AI 控制器（scripted-v1）＋ 外部 AI 接管插槽 ----------
+// pFoe 所有行為都走 AIController；之後要讓 LLM agent 操控，設 window.CUSTOM_AI_THINK(f, o, api) 即可接管。
+// api 也透過 window.getBattleState() 暴露 JSON 快照。
+function mkAPI(f) {
+  return {
+    move(d) {                                        // d: -1/0/1；躲藏中自動限慢速
+      const v = f.hidden ? 1.2 : 3.0;
+      f.vx = d > 0 ? v : d < 0 ? -v : 0;
+      if (d) f.face = d > 0 ? 1 : -1;
+    },
+    jump() { if (f.onGround) f.vy = B_JUMP; },
+    attack() { meleeAttack(f); },
+    throwBook() { throwItem(f); },
+    pickBook() {                                     // 撿腳邊的書，回傳是否成功
+      if (f.item || f.hidden) return false;
+      const lay = bLayout(pageIndex);
+      for (const b of lay.books) {
+        if (!b.taken && Math.abs(b.x + 8 - (f.x + B_PW / 2)) < 34 && Math.abs((b.y + B_BH) - (f.y + B_PH)) < 50) {
+          b.taken = true; f.item = true;
+          floatsPush(f.x + 9, f.y - 14, '撿到《重擊百科》', '#fbbf24'); return true;
+        }
+      }
+      return false;
+    },
+    toggleTent() {                                   // 進出帳篷，回傳是否成功
+      const lay = bLayout(pageIndex);
+      if (f.hidden) { f.hidden = false; return true; }
+      for (const c of lay.cards) {
+        if (c.tent && !c.collapsed && nearCardBase(f, c)) { f.hidden = true; f.hideT = 300; f.vx = 0; return true; }
+      }
+      return false;
+    },
+    info() {                                         // 戰場快照（給腳本／外部 AI 決策用）
+      const lay = bLayout(pageIndex);
+      const snap = q => ({ x: q.x, y: q.y, vx: q.vx, vy: q.vy, hp: q.hp, hidden: q.hidden, item: q.item,
+        onGround: q.onGround, facing: q.face, swing: q.swing, weapon: q.weapon.name, range: q.weapon.range, dmg: q.weapon.dmg });
+      return {
+        page: pageIndex,
+        platforms: [{ x: 300, y: 10, w: 380, h: 34 }].concat(lay.panel, lay.cards.filter(c => !c.collapsed)),
+        books: lay.books.filter(b => !b.taken).map(b => ({ x: b.x, y: b.y })),
+        me: snap(f), foe: snap(f === pFoe ? pYou : pFoe),
+      };
+    },
+  };
+}
+window.getBattleState = function () { return pYou ? mkAPI(pFoe).info() : null; };
+
+window.AIController = {
+  name: 'scripted-v1',
+  reset() { this.decT = 0; this.mode = 'ENGAGE'; this.dodged = 0; },
+  think(f, o, api) {
+    if (f.hp <= 0) return;
+    f.vx = 0;
+    const I = api.info();
+    const cx = f.x + f.w / 2, ox = o.x + o.w / 2;
+    const dx = ox - cx, dy = o.y - f.y, dist = Math.abs(dx);
+    // 被打側跳閃避：對手揮擊起手且在射程內
+    if (o.swing > 4 && dist < o.weapon.range + 24 && f.onGround && this.dodged <= 0 && Math.random() < 0.3) { api.jump(); this.dodged = 40; }
+    if (this.dodged > 0) this.dodged--;
+    if (f.hidden) {                                  // 躲藏中：時間到或對手貼近就現身
+      f.hideT--;
+      if (f.hideT <= 0 || dist < 56) f.hidden = false;
       return;
     }
-  }
-  // 玩家隱形 → 漫遊搜尋
-  if (o.hidden) {
-    if (Math.abs(f.wanderX - cx) < 24 || frame % 90 === 0) f.wanderX = 60 + Math.random() * (W - 120);
-    f.face = f.wanderX > cx ? 1 : -1;
-    f.vx = f.face * 2.2;
-    if (f.blocked && f.onGround) f.vy = B_JUMP;
-    return;
-  }
-  // 有書且中距離 → 丟書
-  if (f.item && f.cd <= 0 && dist < 480 && dist > 90 && Math.abs(dy) < 90 && Math.random() < 0.04) {
-    f.face = dx > 0 ? 1 : -1; throwItem(f); return;
-  }
-  // 玩家在高處打不到 → 攻擊他腳下的卡片讓它倒塌
-  if (dy < -90 && dist < f.weapon.range + 44) {
-    f.face = dx > 0 ? 1 : -1;
-    if (dist > f.weapon.range * 0.6) f.vx = f.face * 2.9;
-    if (f.cd <= 0) meleeAttack(f);
-    return;
-  }
-  f.face = dx > 0 ? 1 : -1;
-  if (dist < f.weapon.range * 0.9 && Math.abs(dy) < 56) {   // 進入射程 → 攻擊
-    if (f.cd <= 0) meleeAttack(f);
-    if (dist < f.weapon.range * 0.45) f.vx = -f.face * 1.2;  // 太貼則後退半步
-    return;
-  }
-  f.vx = f.face * 3.0;                                     // 追擊
-  if (f.onGround && (f.blocked || (dy < -50 && dist < 160 && Math.random() < 0.2))) f.vy = B_JUMP;
-  if ((f.x < 26 && f.vx < 0) || (f.x + B_PW > W - 26 && f.vx > 0)) {   // 不走出邊緣
-    f.vx = 0;
-    if (f.onGround && Math.random() < 0.1) f.vy = B_JUMP;
-  }
-  // 卡住偵測：位移過小就跳（或反向）
-  if (frame % 24 === 0) {
-    if (Math.abs(f.x - f.lx) < 2) {
-      if (f.onGround) f.vy = B_JUMP;
-      if (++f.stuck > 2) { f.face *= -1; f.stuck = 0; }
-    } else f.stuck = 0;
-    f.lx = f.x;
-  }
+    if (!f.item && Math.abs(dy) < 60) api.pickBook();       // 腳邊有書先撿
+    this.decT--;
+    if (this.decT <= 0) {                            // 每 10 幀重新評估局勢
+      this.decT = 10;
+      const tent = bLayout(pageIndex).cards.find(c => c.tent && !c.collapsed);
+      if (f.hp <= 30 && tent) this.mode = 'RETREAT';
+      else if (f.item && dist > 120 && dist < 520) this.mode = 'RANGED';
+      else if (dy < -90) this.mode = 'CLIMB';
+      else this.mode = 'ENGAGE';
+    }
+    const dir = dx > 0 ? 1 : -1;
+    if (this.mode === 'RETREAT') {                   // 血少 → 退到帳篷躲
+      const tent = bLayout(pageIndex).cards.find(c => c.tent && !c.collapsed);
+      if (!tent) { this.mode = 'ENGAGE'; }
+      else {
+        const tx = tent.x + tent.w / 2;
+        f.face = tx > cx ? 1 : -1;
+        if (nearCardBase(f, tent)) { api.toggleTent(); this.decT = 20; return; }
+        if (Math.abs(tx - cx) > 10) api.move(tx > cx ? 1 : -1);
+        if (f.blocked && f.onGround) api.jump();
+      }
+    } else if (this.mode === 'RANGED') {             // 有書 → 保持中距離丟書
+      f.face = dir;
+      if (dist < 120) api.move(-dir);
+      else if (dist > 480) api.move(dir);
+      else if (f.cd <= 0) api.throwBook();
+    } else if (this.mode === 'CLIMB') {              // 對手在高處：打得倒腳下卡就打，否則爬面板階梯
+      if (dist < f.weapon.range + 44 && dy < -90) {
+        f.face = dir;
+        if (dist > f.weapon.range * 0.6) api.move(dir);
+        if (f.cd <= 0) api.attack();
+      } else {
+        const d2 = 196 - cx;                         // 階梯右緣
+        if (Math.abs(d2) > 14) api.move(d2 > 0 ? 1 : -1);
+        else if (f.onGround) api.jump();
+      }
+    } else {                                         // ENGAGE／CHASE
+      f.face = dir;
+      if (dist < f.weapon.range * 0.9 && Math.abs(dy) < 56) {
+        if (f.cd <= 0) api.attack();
+        if (dist < f.weapon.range * 0.45) api.move(-dir);   // 太貼後退半步
+      } else {
+        api.move(dir);
+        if (f.onGround && (f.blocked || (dy < -50 && dist < 160 && Math.random() < 0.2))) api.jump();
+      }
+    }
+    // 邊緣防護：不自行走出頁面（換頁是玩家的專利）
+    if ((f.x < 26 && f.vx < 0) || (f.x + f.w > W - 26 && f.vx > 0)) { f.vx = 0; if (f.onGround && Math.random() < 0.1) api.jump(); }
+    // 卡住偵測：位移過小就跳，持續卡住就重估局勢
+    if (frame % 24 === 0) {
+      if (Math.abs(f.x - f.lx) < 2) {
+        if (f.onGround) api.jump();
+        if (++f.stuck > 2) { f.stuck = 0; this.decT = 0; }
+      } else f.stuck = 0;
+      f.lx = f.x;
+    }
+  },
+};
+function aiThink(f, o) {
+  const api = mkAPI(f);
+  f.vx = 0;                                            // 接管者未設速度就視為靜止
+  if (typeof window.CUSTOM_AI_THINK === 'function') window.CUSTOM_AI_THINK(f, o, api);   // 外部 AI 接管插槽
+  else AIController.think(f, o, api);
 }
 
 // ---------- 每幀更新 ----------
@@ -371,12 +427,20 @@ function updateBattle() {
   if (bTimer > 0) bTimer--;
   if (bTrans) { bTrans.t++; if (bTrans.t >= B_TRANS) finishTrans(); return; }
   const f = pYou;                                        // 玩家輸入
+  const L = keys.KeyA || keys.ArrowLeft, R = keys.KeyD || keys.ArrowRight;
+  const JK = keys.KeyW || keys.Space || keys.ArrowUp;
   f.vx = 0;
-  if (!f.hidden) {
-    if (keys.KeyA || keys.ArrowLeft) { f.vx = -B_SPD; f.face = -1; }
-    if (keys.KeyD || keys.ArrowRight) { f.vx = B_SPD; f.face = 1; }
-    if ((keys.KeyW || keys.Space || keys.ArrowUp) && f.onGround) f.vy = B_JUMP;
+  if (L || R) {                                          // 躲藏中也可慢移（維持隱藏）
+    f.vx = (R ? 1 : -1) * (f.hidden ? 1.2 : B_SPD);
+    f.face = R ? 1 : -1;
   }
+  // 手感三件套：jump buffer＋coyote time＋放開跳躍鍵截斷上升（短跳/長跳分明）
+  if (JK && !f.jumpHeld) f.jbuf = 6;
+  f.jumpHeld = !!JK;
+  if (f.onGround) f.coyote = 6; else if (f.coyote > 0) f.coyote--;
+  if (f.jbuf > 0) f.jbuf--;
+  if (f.jbuf > 0 && f.coyote > 0) { f.vy = B_JUMP; f.jbuf = 0; f.coyote = 0; }
+  if (!JK && f.vy < -3) f.vy = -3;
   aiThink(pFoe, pYou);
   physAll();
   bUpdProjs();
@@ -524,7 +588,7 @@ function drawScene(i, off) {
     if (k === 1) { ctx.fillStyle = '#dc2626'; ctx.fillRect(tx - 16, 84, 32, 3); }
   });
   // 篩選面板（分段實體，構成階梯）
-  const secs = [['搜尋篩選', ''], ['類別', '全部商品'], ['價格', '$100 – $9,999'], ['評分', '★★★★☆ 以上']];
+  const secs = [['篩選', ''], ['類別', '商品'], ['價格', '$100+'], ['評分', '★★★★☆']];
   lay.panel.forEach((p, k) => {
     ctx.fillStyle = '#ffffff'; rr(p.x, p.y, p.w, p.h, 8); ctx.fill();
     ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 2; ctx.stroke();
@@ -534,7 +598,7 @@ function drawScene(i, off) {
       ctx.strokeStyle = '#2563eb'; ctx.lineWidth = 2;
       ctx.strokeRect(p.x + 14, p.y + 62, 11, 11);
       ctx.beginPath(); ctx.moveTo(p.x + 16, p.y + 67); ctx.lineTo(p.x + 19, p.y + 71); ctx.lineTo(p.x + 25, p.y + 62); ctx.stroke();
-      txt('優先就近商店', p.x + 32, p.y + 71, 11, '#475569', 'left', '600');
+      txt('就近商店', p.x + 30, p.y + 71, 9, '#475569', 'left', '600');
     }
   });
   // 商品卡（倒塌的畫殘骸、不再是平台）
@@ -561,42 +625,42 @@ function bHatch(x0) {
   ctx.restore();
 }
 
-// ---------- 繪製：角色 ----------
+// ---------- 繪製：角色（像素人物） ----------
 function drawFighter(f, off) {
   ctx.save(); ctx.translate(off, 0);
-  if (f.hp <= 0) {                                          // 倒地
-    ctx.globalAlpha = 0.6;
-    ctx.fillStyle = f.color; rr(f.x, GY - 14, B_PW, 12, 5); ctx.fill();
-    bOutlineText('倒地', f.x + B_PW / 2, GY - 22, 11, '#334155', '700');
+  const pal = f.ai ? 'red' : 'blue';
+  const ax = f.x + f.w / 2, ay = f.y + f.h;             // side 錨點＝腳底中心
+  if (f.hp <= 0) {                                       // 倒地
+    drawPixelFighter(ax, GY - 2, { mode: 'side', palette: pal, pose: 'down', frame: 0, facing: f.face, scale: 2, alpha: 0.85 });
+    bOutlineText('倒地', ax, GY - 46, 11, '#334155', '700');
     ctx.restore(); return;
   }
   if (f.hidden) ctx.globalAlpha = 0.35;
-  ctx.beginPath(); ctx.ellipse(f.x + B_PW / 2, GY - 3, 13, 4, 0, 0, 7);   // 陰影
+  ctx.beginPath(); ctx.ellipse(ax, GY - 3, 13, 4, 0, 0, 7);   // 陰影
   ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fill();
-  ctx.fillStyle = f.color; rr(f.x, f.y, B_PW, B_PH, 6); ctx.fill();       // 身體
-  ctx.lineWidth = f.ai ? 2 : 3;
-  ctx.strokeStyle = f.ai ? 'rgba(0,0,0,0.5)' : '#ffffff';
-  rr(f.x, f.y, B_PW, B_PH, 6); ctx.stroke();
-  ctx.fillStyle = '#ffffff';                                              // 眼睛
-  ctx.beginPath(); ctx.arc(f.x + B_PW / 2 + f.face * 4, f.y + 12, 3.4, 0, 7); ctx.fill();
-  ctx.fillStyle = '#1e293b';
-  ctx.beginPath(); ctx.arc(f.x + B_PW / 2 + f.face * 5, f.y + 12, 1.7, 0, 7); ctx.fill();
-  if (f.swing > 0) {                                                      // 揮擊弧光
+  let pose = 'idle', fr = frame / 30 | 0;               // idle 呼吸循環
+  if (f.flash > 0) { pose = 'hurt'; fr = 0; }
+  else if (f.swing > 0) { pose = 'attack'; fr = f.swing > 4 ? 0 : 1; }
+  else if (!f.onGround) { pose = f.vy < 0 ? 'jump' : 'fall'; fr = 0; }
+  else if (Math.abs(f.vx) > 0.4) { pose = 'walk'; fr = frame / 5 | 0; }
+  drawPixelFighter(ax, ay, { mode: 'side', palette: pal, pose, frame: fr, facing: f.face, scale: 2 });
+  if (f.swing > 0) {                                     // 揮擊弧光
     ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.arc(f.x + B_PW / 2, f.y + 22, f.weapon.range * 0.85, f.face > 0 ? -1 : Math.PI - 1, f.face > 0 ? 1 : Math.PI + 1);
+    ctx.arc(ax, f.y + 22, f.weapon.range * 0.85, f.face > 0 ? -1 : Math.PI - 1, f.face > 0 ? 1 : Math.PI + 1);
     ctx.stroke();
   }
-  const hx = f.x + B_PW / 2 + f.face * (B_PW / 2 + 3), hy = f.y + 22;     // 手上武器
+  const HD = drawPixelFighter.HAND.side;                 // 手掌位置（格 → px，facing 翻 x）
+  const hx = ax + HD.x * 2 * f.face, hy = ay + HD.y * 2;
   const ang = f.swing > 0 ? f.face * (-1.3 + (8 - f.swing) / 8 * 2.6) : f.face * 0.4;
-  drawWeaponIcon(f.weapon, hx, hy, 20, ang);   // s=像素長度，20 約合手長比例
-  if (f.item) bDrawBook(f.x + B_PW / 2 - f.face * 13, f.y + 24, false);   // 手上的書
-  ctx.globalAlpha = 1;                                                    // 頭上名字＋小血條
-  bOutlineText(f.name, f.x + B_PW / 2, f.y - 16, 12, f.ai ? '#dc2626' : '#1d4ed8', '700');   // 深色字＋白描邊，白卡上也清楚
-  ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(f.x - 4, f.y - 12, B_PW + 8, 4);
+  drawWeaponIcon(f.weapon, hx, hy, 20, ang);
+  if (f.item) bDrawBook(ax - f.face * 13, f.y + 24, false);   // 另一手上的書
+  ctx.globalAlpha = 1;
+  bOutlineText(f.name, ax, f.y - 20, 12, f.ai ? '#dc2626' : '#1d4ed8', '700');
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(f.x - 4, f.y - 12, f.w + 8, 4);
   ctx.fillStyle = f.hp > 50 ? '#22c55e' : f.hp > 25 ? '#f59e0b' : '#ef4444';
-  ctx.fillRect(f.x - 4, f.y - 12, (B_PW + 8) * f.hp / 100, 4);
-  if (f.hidden) bOutlineText('藏匿中', f.x + B_PW / 2, f.y - 32, 11, '#15803d', '900');
+  ctx.fillRect(f.x - 4, f.y - 12, (f.w + 8) * f.hp / 100, 4);
+  if (f.hidden) bOutlineText('藏匿中', ax, f.y - 36, 11, '#15803d', '900');
   ctx.restore();
 }
 

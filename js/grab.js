@@ -56,11 +56,11 @@ function startGrab() {
       x = GR_WALL + 60 + Math.random() * (W - 2 * GR_WALL - 120);
       y = GR_WALL + 80 + Math.random() * (H - 2 * GR_WALL - 160);
       ok = true;
-      for (const q of gPlayers) if (q !== p && Math.hypot(x - q.x, y - q.y) < 90) { ok = false; break; }
+      for (const q of gPlayers) if (q !== p && Math.hypot(x - q.x, y - q.y) < 110) { ok = false; break; }
       if (ok) for (const c of gCrates)
-        if (x > c.x - 24 && x < c.x + c.w + 24 && y > c.y - 24 && y < c.y + c.h + 24) { ok = false; break; }
+        if (x > c.x - 40 && x < c.x + c.w + 40 && y > c.y - 40 && y < c.y + c.h + 40) { ok = false; break; }
     }
-    Object.assign(p, { x, y, weapon: null, face: 0, tx: x, ty: y, wander: false, block: 0, lx: x, ly: y, detour: 0, dAng: 0 });
+    Object.assign(p, { x, y, weapon: null, face: 0, tx: x, ty: y, wander: false, block: 0, lx: x, ly: y, detour: 0, dAng: 0, dOff: 0, vx: 0, vy: 0 });
   }
   gTimer = GR_TIME;
 }
@@ -100,14 +100,26 @@ function gAI(p) {
     p.ty = GR_WALL + 60 + Math.random() * (H - 2 * GR_WALL - 120);
     p.wander = true;
   }
-  // 卡住偵測：一段時間位移過小 → 隨機繞道
+  // 卡住偵測：一段時間位移過小 → 繞道（朝目標左右 ±60~120° 隨機，避免純隨機角度來回抖）
   if (p.detour > 0) {
     p.detour--;
+    const base = Math.atan2(p.ty - p.y, p.tx - p.x);
+    // 繞道期間持續偏向目標：偏移角每幀小幅回轉，但至少保持 60° 以避開同一障礙
+    p.dOff -= Math.sign(p.dOff) * 0.012;
+    if (Math.abs(p.dOff) < Math.PI / 3) p.dOff = Math.sign(p.dOff) * Math.PI / 3;
+    p.dAng = base + p.dOff;
     gMove(p, Math.cos(p.dAng) * spd, Math.sin(p.dAng) * spd);
+    p.face = p.dAng;
     return;
   }
   if (frame % 20 === 0) {
-    if (Math.hypot(p.x - p.lx, p.y - p.ly) < 4) { p.detour = 26; p.dAng = Math.random() * Math.PI * 2; }
+    if (Math.hypot(p.x - p.lx, p.y - p.ly) < 4) {
+      p.detour = 26;
+      const base = Math.atan2(p.ty - p.y, p.tx - p.x);
+      const side = Math.random() < 0.5 ? -1 : 1;
+      p.dOff = side * (60 + Math.random() * 60) * Math.PI / 180;
+      p.dAng = base + p.dOff;
+    }
     p.lx = p.x; p.ly = p.y;
   }
   const dx = p.tx - p.x, dy = p.ty - p.y, d = Math.hypot(dx, dy) || 1;
@@ -126,10 +138,14 @@ function updateGrab() {
   if (keys.KeyS || keys.ArrowDown) dy += 1;
   if (keys.KeyA || keys.ArrowLeft) dx -= 1;
   if (keys.KeyD || keys.ArrowRight) dx += 1;
-  if (dx || dy) {
-    const l = Math.hypot(dx, dy);
-    gMove(you, dx / l * 3.3, dy / l * 3.3);
-    you.face = Math.atan2(dy, dx);
+  // 移動加速度緩動：實際速度每幀朝目標速度收斂 0.85，起停乾脆不黏滯
+  const l = Math.hypot(dx, dy);
+  const tvx = l ? dx / l * 3.3 : 0, tvy = l ? dy / l * 3.3 : 0;
+  you.vx += (tvx - you.vx) * 0.85;
+  you.vy += (tvy - you.vy) * 0.85;
+  if (Math.abs(you.vx) > 0.05 || Math.abs(you.vy) > 0.05) {
+    gMove(you, you.vx, you.vy);
+    if (l) you.face = Math.atan2(dy, dx);
   }
 
   for (let i = 1; i < gPlayers.length; i++) gAI(gPlayers[i]);
@@ -218,23 +234,30 @@ function drawGrab() {
 
   // 角色
   for (const p of gPlayers) {
-    // 陰影
+    // 陰影（像素人物錨點＝身體中心， sprite 約 32×32，腳底約 y+16）
     ctx.beginPath();
-    ctx.ellipse(p.x, p.y + GR_PR - 2, GR_PR - 2, 5, 0, 0, 7);
+    ctx.ellipse(p.x, p.y + 13, 12, 5, 0, 0, 7);
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
     ctx.fill();
-    // 身體（俯視圓）＋ 面朝小點
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, GR_PR, 0, 7);
-    ctx.fillStyle = p.color;
-    ctx.fill();
-    ctx.lineWidth = p.ai ? 2 : 3.5;
-    ctx.strokeStyle = p.ai ? 'rgba(0,0,0,0.45)' : '#ffffff';
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(p.x + Math.cos(p.face) * 8, p.y + Math.sin(p.face) * 8, 3.5, 0, 7);
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.fill();
+    // 玩家腳下白色標記環（取代原本白色外框）
+    if (!p.ai) {
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + 13, 15, 6.5, 0, 0, 7);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+      ctx.stroke();
+    }
+    // 像素人物（俯視）：移動 walk 四幀、靜止 idle 兩幀；facing 由 face 換算
+    const moving = p.ai
+      ? (p.detour > 0 || Math.hypot(p.tx - p.x, p.ty - p.y) > 6)
+      : (Math.abs(p.vx) + Math.abs(p.vy) > 0.3);
+    drawPixelFighter(p.x, p.y, {
+      mode: 'top',
+      palette: p.ai ? 'red' : 'blue',
+      pose: moving ? 'walk' : 'idle',
+      frame: moving ? (frame / 6 | 0) % 4 : (frame / 30 | 0) % 2,
+      facing: Math.cos(p.face) >= 0 ? 1 : -1,
+    });
     // 頭上：已撿武器（小圖示 + 名），再上名字
     if (p.weapon) {
       drawWeaponIcon(p.weapon, p.x, p.y - 48, 17, -0.5); // s=像素長度，上移避開文字
